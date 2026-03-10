@@ -1,65 +1,31 @@
-# Project title
+# Biostat LLM Project Template
 
-Biostatistical consultancy project analyzing [topic].
+Template for biostatistical consulting and research projects with an LLM-assisted workflow.
 
-## Objective
+## What this template provides
 
-Provide statistical analysis to answer the following question:
+- a lightweight repo structure for project context, design, analysis, and reporting
+- markdown files for stable project context and evolving design decisions
+- a `CLAUDE.md` / agent-instructions pattern for repo-aware LLMs
+- a script to build a single context bundle for chat-based LLMs like ChatGPT
 
-> [Primary research question]
+## Core idea
 
-The work is intended to inform:  
-[clinical / policy / business decision]
+Keep project knowledge in version-controlled files rather than scattered across chat history.
 
----
+Use:
 
-# Project structure
+- `context/` for stable project facts, decisions, and open questions
+- `design/` for cohort definition, estimand, and analysis plan
+- `data/dictionaries/` for variable-level metadata
+- `prompts/` for reusable LLM prompts
 
-## Context
-Canonical description of the study:
+## Recommended workflow
 
-- `context/project_context.md`
-- `context/decisions_log.md`
-- `context/open_questions.md`
+1. Create a new repo from this template.
+2. Fill in the files under `context/` and `design/`.
+3. Use a repo-aware LLM to work directly in the project.
+4. Build a context bundle for 'converstations' with LLMs like ChatGPT with:
 
-These files contain the authoritative description of the project.
-
-## Design
-Statistical design decisions:
-
-- `design/cohort_definition.md`
-- `design/estimand_definition.md`
-- `design/analysis_plan.md`
-
-## Data
-
-- `data/raw/` – immutable source data  
-- `data/derived/` – cleaned and analysis-ready datasets  
-- `data/dictionaries/` – variable definitions
-
-## Analysis
-
-Reproducible analysis scripts.
-
-## Reports
-
-Client-facing outputs.
-
----
-
-# LLM-assisted workflow
-
-This repository uses an LLM assistant to support:
-
-- statistical design discussions
-- code generation
-- diagnostics
-- reporting drafts
-
-LLM behaviour is defined in:
-
-`CLAUDE.md`
-
-The primary project context is defined in:
-
-`context/project_context.md`
+```bash
+bash scripts/build_context_bundle.sh

@@ -1,49 +1,39 @@
-#!/usr/bin/env bash
+#!/usr/bin/env ba#!/usr/bin/env bash
 set -euo pipefail
 
-# Build a single LLM_CONTEXT_BUNDLE.md file from context-relevant files.
+# Build a single markdown bundle with project context for use in ChatGPT or other chat-based LLMs.
 #
 # Usage:
-#   scripts/build_context_bundle.sh
-#   scripts/build_context_bundle.sh path/to/output.md
-#
-# Behavior:
-#   1. Include explicit files from .llm-context-files (optional)
-#   2. Include files recursively from directories in .llm-context-dirs (optional)
-#   3. If no directory config exists, use built-in default directories
+#   bash scripts/build_context_bundle.sh
+#   bash scripts/build_context_bundle.sh path/to/output.md
 #
 # Optional config files:
-#
-#   .llm-context-files
-#     - one file path per line
-#     - blank lines and # comments ignored
-#
-#   .llm-context-dirs
-#     - one directory path per line
-#     - blank lines and # comments ignored
+#   .llm-context-files   # explicit files, one per line
+#   .llm-context-dirs    # directories to scan recursively, one per line
+#   .llm-context-ignore  # paths/prefixes to ignore, one per line
 #
 # Optional environment variables:
 #   MAX_BYTES_PER_FILE=50000
 #   INCLUDE_GIT_INFO=1
-#   SORT_FILES=1
 #
 # Notes:
-# - Missing files/dirs are skipped with warnings
-# - Only text-like files with allowed extensions are included
-# - Certain directories are always excluded
+# - Missing files/dirs are skipped with warnings.
+# - Only likely-text files with allowed extensions are included.
+# - Explicit files are always considered first.
+# - Output ordering is semantic, not purely alphabetical.
 
 OUTFILE="${1:-LLM_CONTEXT_BUNDLE.md}"
 FILES_CONFIG="${FILES_CONFIG:-.llm-context-files}"
 DIRS_CONFIG="${DIRS_CONFIG:-.llm-context-dirs}"
+IGNORE_CONFIG="${IGNORE_CONFIG:-.llm-context-ignore}"
 MAX_BYTES_PER_FILE="${MAX_BYTES_PER_FILE:-50000}"
 INCLUDE_GIT_INFO="${INCLUDE_GIT_INFO:-1}"
-SORT_FILES="${SORT_FILES:-1}"
 
 DEFAULT_DIRS=(
   "context"
   "design"
-  "prompts"
   "data/dictionaries"
+  "prompts"
 )
 
 DEFAULT_FILES=(
@@ -52,7 +42,7 @@ DEFAULT_FILES=(
   "AGENTS.md"
 )
 
-EXCLUDED_DIRS=(
+DEFAULT_EXCLUDED_PATHS=(
   ".git"
   ".github"
   ".venv"
@@ -69,9 +59,8 @@ EXCLUDED_DIRS=(
   "tmp"
   "temp"
   "scratch"
-  "analysis/outputs"
-  "reports/figures"
-  "reports/slides"
+  "analysis"
+  "reports"
   "data/raw"
   "data/derived"
 )
@@ -81,33 +70,6 @@ trim() {
   s="${s#"${s%%[![:space:]]*}"}"
   s="${s%"${s##*[![:space:]]}"}"
   printf '%s' "$s"
-}
-
-allowed_extension() {
-  local f="$1"
-  case "$f" in
-  *.md | *.txt | *.csv | *.tsv | *.yaml | *.yml | *.json | *.R | *.r | *.qmd) return 0 ;;
-  *) return 1 ;;
-  esac
-}
-
-is_probably_text() {
-  local f="$1"
-  if command -v file >/dev/null 2>&1; then
-    file --brief --mime "$f" | grep -qiE 'text|json|xml|csv'
-  else
-    return 0
-  fi
-}
-
-contains_excluded_dir() {
-  local path="$1"
-  for ex in "${EXCLUDED_DIRS[@]}"; do
-    case "$path" in
-    "$ex" | "$ex"/* | */"$ex" | */"$ex"/*) return 0 ;;
-    esac
-  done
-  return 1
 }
 
 read_config_lines() {
@@ -122,6 +84,51 @@ read_config_lines() {
   done <"$cfg"
 }
 
+allowed_extension() {
+  local f="$1"
+  case "$f" in
+  *.md | *.txt | *.csv | *.tsv | *.yaml | *.yml | *.json | *.toml | *.ini | *.R | *.r | *.Rmd | *.qmd | *.py)
+    return 0
+    ;;
+  *)
+    return 1
+    ;;
+  esac
+}
+
+is_probably_text() {
+  local f="$1"
+  if command -v file >/dev/null 2>&1; then
+    file --brief --mime "$f" | grep -qiE 'text|json|xml|csv'
+  else
+    return 0
+  fi
+}
+
+path_is_excluded() {
+  local path="$1"
+  local ex
+
+  for ex in "${DEFAULT_EXCLUDED_PATHS[@]}"; do
+    case "$path" in
+    "$ex" | "$ex"/* | */"$ex" | */"$ex"/*) return 0 ;;
+    esac
+  done
+
+  if [[ -f "$IGNORE_CONFIG" ]]; then
+    while IFS= read -r ex || [[ -n "$ex" ]]; do
+      ex="$(trim "$ex")"
+      [[ -z "$ex" ]] && continue
+      [[ "$ex" =~ ^# ]] && continue
+      case "$path" in
+      "$ex" | "$ex"/* | */"$ex" | */"$ex"/*) return 0 ;;
+      esac
+    done <"$IGNORE_CONFIG"
+  fi
+
+  return 1
+}
+
 emit_header() {
   {
     echo "# LLM Context Bundle"
@@ -130,18 +137,20 @@ emit_header() {
     echo
     echo "_Repository root: $(pwd)_"
     echo
+
     if [[ "$INCLUDE_GIT_INFO" == "1" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       echo "_Git branch: $(git rev-parse --abbrev-ref HEAD)_"
       echo
       echo "_Git commit: $(git rev-parse --short HEAD)_"
       echo
     fi
+
     cat <<'EOF'
 ## Instructions to the LLM
 
-Treat the contents below as the authoritative project context unless they explicitly conflict.
+Treat the contents below as the authoritative project context unless files explicitly conflict.
 Do not invent project details that are not stated.
-If you detect inconsistencies between files, list them explicitly.
+If you detect inconsistencies, list them explicitly.
 Distinguish:
 - final decisions
 - provisional assumptions
@@ -169,6 +178,7 @@ append_file_contents() {
     echo
     echo "---"
     echo
+    echo
     echo "## FILE: $f"
     echo
     echo '```'
@@ -191,7 +201,6 @@ collect_explicit_files() {
   for f in "${DEFAULT_FILES[@]}"; do
     printf '%s\n' "$f"
   done
-
   read_config_lines "$FILES_CONFIG"
 }
 
@@ -214,45 +223,45 @@ collect_files_from_directory() {
     return 0
   fi
 
-  find "$dir" -type f | while IFS= read -r f; do
-    if contains_excluded_dir "$f"; then
-      continue
-    fi
-    if ! allowed_extension "$f"; then
-      continue
-    fi
-    if ! is_probably_text "$f"; then
-      continue
-    fi
+  find "$dir" -type f -print | while IFS= read -r f; do
+    path_is_excluded "$f" && continue
+    allowed_extension "$f" || continue
+    is_probably_text "$f" || continue
     printf '%s\n' "$f"
   done
 }
 
-deduplicate_and_optionally_sort() {
-  if [[ "$SORT_FILES" == "1" ]]; then
-    awk '!seen[$0]++' | LC_ALL=C sort
-  else
-    awk '!seen[$0]++'
-  fi
+assign_sort_key() {
+  local f="$1"
+
+  case "$f" in
+  README.md) echo "01|$f" ;;
+  CLAUDE.md) echo "02|$f" ;;
+  AGENTS.md) echo "03|$f" ;;
+  context/*) echo "10|$f" ;;
+  design/*) echo "20|$f" ;;
+  data/dictionaries/*) echo "30|$f" ;;
+  prompts/*) echo "40|$f" ;;
+  *) echo "99|$f" ;;
+  esac
 }
 
-main() {
-  emit_header
+deduplicate_preserve_first() {
+  awk '!seen[$0]++'
+}
 
-  local tmpfile
-  tmpfile="$(mktemp)"
+sort_semantically() {
+  while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    assign_sort_key "$f"
+  done | LC_ALL=C sort | cut -d'|' -f2-
+}
 
-  {
-    collect_explicit_files
-    collect_directories | while IFS= read -r dir; do
-      dir="$(trim "$dir")"
-      [[ -z "$dir" ]] && continue
-      collect_files_from_directory "$dir"
-    done
-  } | while IFS= read -r f; do
+validate_candidate_files() {
+  while IFS= read -r f; do
     [[ -z "$f" ]] && continue
 
-    if contains_excluded_dir "$f"; then
+    if path_is_excluded "$f"; then
       echo "Warning: excluded path, skipped: $f" >&2
       continue
     fi
@@ -273,14 +282,32 @@ main() {
     fi
 
     printf '%s\n' "$f"
-  done | deduplicate_and_optionally_sort >"$tmpfile"
+  done
+}
+
+main() {
+  emit_header
+
+  local tmp_candidates
+  local tmp_final
+  tmp_candidates="$(mktemp)"
+  tmp_final="$(mktemp)"
+
+  {
+    collect_explicit_files
+    collect_directories | while IFS= read -r dir; do
+      dir="$(trim "$dir")"
+      [[ -z "$dir" ]] && continue
+      collect_files_from_directory "$dir"
+    done
+  } | validate_candidate_files | deduplicate_preserve_first | sort_semantically >"$tmp_final"
 
   local included=0
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
     append_file_list_entry "$f"
     ((included += 1))
-  done <"$tmpfile"
+  done <"$tmp_final"
 
   {
     echo
@@ -293,9 +320,9 @@ main() {
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
     append_file_contents "$f"
-  done <"$tmpfile"
+  done <"$tmp_final"
 
-  rm -f "$tmpfile"
+  rm -f "$tmp_candidates" "$tmp_final"
   echo "Wrote $OUTFILE"
 }
 
